@@ -980,39 +980,34 @@ speed_monitor = SpeedMonitor(history_len=300)
 
 
 def flush_traffic_deltas_to_db() -> None:
-    if get_setting("enable_traffic_stats", "1") != "1":
-        speed_monitor.pop_pending_deltas()
-        return
-
+    stats_on = get_setting("enable_traffic_stats", "1") == "1"
     deltas = speed_monitor.pop_pending_deltas()
-    if not deltas:
-        return
     try:
-        params = [
-            (name, d[0], d[1]) for name, d in deltas.items() if d[0] > 0 or d[1] > 0
-        ]
-        if not params:
-            return
         with get_db() as conn:
-            conn.executemany(
-                """
-                INSERT INTO traffic (client_name, bytes_recv, bytes_sent, last_updated)
-                VALUES (?, ?, ?, CURRENT_TIMESTAMP)
-                ON CONFLICT(client_name) DO UPDATE SET
-                    bytes_recv = traffic.bytes_recv + excluded.bytes_recv,
-                    bytes_sent = traffic.bytes_sent + excluded.bytes_sent,
-                    last_updated = CURRENT_TIMESTAMP
-                """,
-                params,
-            )
+            if stats_on and deltas:
+                params = [
+                    (name, d[0], d[1]) for name, d in deltas.items() if d[0] > 0 or d[1] > 0
+                ]
+                if params:
+                    conn.executemany(
+                        """
+                        INSERT INTO traffic (client_name, bytes_recv, bytes_sent, last_updated)
+                        VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+                        ON CONFLICT(client_name) DO UPDATE SET
+                            bytes_recv = traffic.bytes_recv + excluded.bytes_recv,
+                            bytes_sent = traffic.bytes_sent + excluded.bytes_sent,
+                            last_updated = CURRENT_TIMESTAMP
+                        """,
+                        params,
+                    )
 
             rows = conn.execute(
                 """
-                SELECT T1.client_name FROM traffic T1
-                JOIN client_meta M ON T1.client_name = M.client_name
+                SELECT M.client_name FROM client_meta M
+                LEFT JOIN traffic T1 ON T1.client_name = M.client_name
                 WHERE M.is_paused = 0 AND (
-                    (M.traffic_limit_bytes > 0 AND (T1.bytes_recv + T1.bytes_sent) >= M.traffic_limit_bytes) OR
-                    (M.expires_at > 0 AND ? > M.expires_at)
+                    (M.expires_at > 0 AND ? > M.expires_at) OR
+                    (M.traffic_limit_bytes > 0 AND (COALESCE(T1.bytes_recv, 0) + COALESCE(T1.bytes_sent, 0)) >= M.traffic_limit_bytes)
                 )
                 """,
                 (int(time.time()),),

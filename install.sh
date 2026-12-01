@@ -15,7 +15,7 @@ LEGACY_SERVER_CONF="/etc/openvpn/server.conf"
 DB_PATH="/etc/openvpn/panel.db"
 
 # Проверка наличия всех модулей панели
-REQUIRED_FILES=("panel.py" "database.py" "openvpn_manager.py" "network_manager.py" "ui_templates.py" "requirements.txt")
+REQUIRED_FILES=("panel.py" "database.py" "openvpn_manager.py" "network_manager.py" "telegram_bot.py" "ui_templates.py" "requirements.txt")
 for f in "${REQUIRED_FILES[@]}"; do
 	if [[ ! -f "$REPO_DIR/$f" ]]; then
 		echo "[-] Ошибка: Не найден обязательный файл $REPO_DIR/$f"

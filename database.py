@@ -41,6 +41,67 @@ DNSMASQ_ADBLOCK_CONF = Path("/etc/dnsmasq.d/99-ovpn-adblock.conf")
 
 _settings_cache: Dict[str, str] = {}
 
+DEFAULT_BOT_WELCOME = (
+    "👋 Добро пожаловать в наш VPN-бот!\n\n"
+    "Здесь вы можете за 1 минуту получить быстрый и надёжный доступ к OpenVPN, "
+    "продлить подписку или заново скачать свой ключ и инструкцию."
+)
+
+DEFAULT_BOT_WHY_BEST = (
+    "🚀 Почему наш VPN — лучший выбор:\n\n"
+    "• 🔒 Надёжное шифрование AES-256-GCM и протокол OpenVPN\n"
+    "• 🔀 Умная маршрутизация (Split-Tunnel) — нужные локальные сервисы работают без сбоев\n"
+    "• 🛡️ Встроенный DNS AdBlock — блокировка рекламы и трекеров прямо на сервере\n"
+    "• ⚡ Высокая стабильная скорость и минимальный пинг\n"
+    "• 📱 Работает на Windows, Android, iOS и macOS\n"
+    "• 🔑 Мгновенная выдача ключа и удобная веб-ссылка с QR-кодом"
+)
+
+DEFAULT_BOT_INSTRUCTION = (
+    "🔐 Инструкция по подключению к OpenVPN\n\n"
+    "1️⃣ Скачайте клиент OpenVPN:\n"
+    "• Windows (https://openvpn.net/client-connect-vpn-for-windows/)\n"
+    "• Android (https://play.google.com/store/apps/details?id=net.openvpn.openvpn)\n"
+    "• iOS (OpenVPN Connect) (https://apps.apple.com/us/app/openvpn-connect/id590379981)\n\n"
+    "2️⃣ Установите приложение\n\n"
+    "3️⃣ Импортируйте конфигурационный файл:\n\n"
+    "🖥 Windows:\n"
+    "• В приложении OpenVPN: Upload file → выберите файл\n\n"
+    "📱 Android:\n"
+    "• В Telegram нажмите на файл .ovpn\n"
+    "• Нажмите ⋮ (три точки) → «Сохранить в загрузки»\n"
+    "• Откройте приложение OpenVPN Connect\n"
+    "• Нажмите «Upload File» (или значок +)\n"
+    "• Перейдите в папку «Download» / «Загрузки»\n"
+    "• Выберите сохраненный файл .ovpn\n"
+    "• Нажмите «Import»\n\n"
+    "📱 iOS (iPhone/iPad):\n"
+    "• Нажмите на файл .ovpn в Telegram\n"
+    "• Нажмите кнопку «Поделиться» (квадрат со стрелкой) → выберите «OpenVPN»\n"
+    "• В приложении OpenVPN нажмите «ADD» для импорта\n\n"
+    "4️⃣ Подключение к VPN:\n"
+    "• После импорта профиль появится в списке\n"
+    "• Нажмите переключатель рядом с профилем для подключения\n"
+    "• При первом подключении разрешите добавление VPN-профиля\n"
+    "• После успешного подключения появится зелёный индикатор и статус «Connected»\n\n"
+    "⚠️ Важно:\n"
+    "• Не передавайте конфигурационный файл третьим лицам!\n"
+    "• Один конфиг = одно устройство!\n"
+    "• При проблемах с подключением перезапустите приложение\n"
+    "• Если VPN не работает, проверьте интернет-соединение"
+)
+
+DEFAULT_BOT_SUPPORT = (
+    "🆘 Поддержка\n\n"
+    "Если возникли вопросы с подключением или оплатой — напишите администратору."
+)
+
+DEFAULT_BOT_TARIFFS_JSON = (
+    '[{"id":"m1","title":"1 месяц","days":30,"limit_gb":0,"stars":100,"rub":199},'
+    '{"id":"m3","title":"3 месяца","days":90,"limit_gb":0,"stars":250,"rub":499},'
+    '{"id":"m12","title":"1 год","days":365,"limit_gb":0,"stars":850,"rub":1690}]'
+)
+
 
 @contextmanager
 def get_db():
@@ -172,6 +233,34 @@ def init_db() -> None:
         )
 
         conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS bot_users (
+                tg_id INTEGER PRIMARY KEY,
+                username TEXT DEFAULT '',
+                full_name TEXT DEFAULT '',
+                client_name TEXT DEFAULT '',
+                ref_used INTEGER DEFAULT 0,
+                created_at INTEGER NOT NULL,
+                last_active INTEGER NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS bot_payments (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                tg_id INTEGER NOT NULL,
+                provider TEXT NOT NULL,
+                amount INTEGER NOT NULL,
+                currency TEXT NOT NULL,
+                days INTEGER NOT NULL,
+                client_name TEXT DEFAULT '',
+                payload TEXT DEFAULT '',
+                created_at INTEGER NOT NULL
+            )
+            """
+        )
+        conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_domain_client_time ON domain_logs(client_name, visited_at DESC)"
         )
         conn.execute(
@@ -231,6 +320,22 @@ def init_db() -> None:
             "global_speed_limit_kbps": "0",
             "speed_limit_mode": "none",
             "selected_limit_clients": "[]",
+            "bot_enabled": "0",
+            "bot_token": "",
+            "bot_admin_ids": "",
+            "bot_public_url": "",
+            "bot_ref_enabled": "1",
+            "bot_ref_keyword": "freevpn",
+            "bot_ref_ttl_days": "7",
+            "bot_ref_limit_gb": "0",
+            "bot_pay_stars_enabled": "1",
+            "bot_pay_yookassa_enabled": "0",
+            "bot_yookassa_provider_token": "",
+            "bot_tariffs_json": DEFAULT_BOT_TARIFFS_JSON,
+            "bot_text_welcome": DEFAULT_BOT_WELCOME,
+            "bot_text_why_best": DEFAULT_BOT_WHY_BEST,
+            "bot_text_instruction": DEFAULT_BOT_INSTRUCTION,
+            "bot_text_support": DEFAULT_BOT_SUPPORT,
         }
         for k, v in default_settings.items():
             conn.execute(

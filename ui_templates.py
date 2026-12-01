@@ -956,6 +956,7 @@ MAIN_HTML = r"""
 		<div class="tab-btn" id="tabBtnLimits" onclick="switchTab('tab-limits')">⚡ Лимиты</div>
 		<div class="tab-btn" id="tabBtnRouting" onclick="switchTab('tab-routing')">🔀 Маршрутизация</div>
 		<div class="tab-btn" id="tabBtnConfig" onclick="switchTab('tab-config')">⚙️ Конфигурация</div>
+		<div class="tab-btn" id="tabBtnBot" onclick="switchTab('tab-bot')">🤖 Telegram-бот</div>
 		<div class="tab-btn" id="tabBtnSettings" onclick="switchTab('tab-settings')">🔐 Аккаунт</div>
 	</div>
 
@@ -1216,6 +1217,150 @@ MAIN_HTML = r"""
 		</div>
 	</div>
 
+	<!-- VIEW: TELEGRAM BOT -->
+	<div id="tab-bot" class="tab-view">
+		<div class="chart-stats" style="margin-bottom:20px;">
+			<div class="stat-pill"><span>🤖 Статус бота</span> <strong id="botRuntimeBadge">⚪ Остановлен</strong></div>
+			<div class="stat-pill"><span>👥 Пользователей</span> <strong id="botStatUsers">0</strong></div>
+			<div class="stat-pill"><span>⭐ Оплачено Stars</span> <strong id="botStatStars" style="color:#f59e0b;">0 ⭐</strong></div>
+			<div class="stat-pill"><span>💳 Оплачено ЮKassa</span> <strong id="botStatRub" style="color:#34d399;">0 ₽</strong></div>
+		</div>
+
+		<div class="settings-grid" style="margin-bottom:20px;">
+			<div class="settings-card">
+				<h3>🤖 Основные настройки бота (aiogram 3)</h3>
+				<p class="card-desc">Управление запуском, токеном и правами администратора</p>
+				<div class="switch-row">
+					<div class="switch-info">
+						<strong>Включить Telegram-бота</strong>
+						<span id="botRuntimeHint">Запускается автоматически вместе с панелью</span>
+					</div>
+					<label class="toggle-switch"><input type="checkbox" id="botEnabledToggle"><span class="toggle-slider"></span></label>
+				</div>
+				<div class="form-group">
+					<label class="form-label">Токен бота (от @BotFather)</label>
+					<input type="text" id="botTokenInput" class="search-input" placeholder="1234567890:AAH...">
+				</div>
+				<div class="form-group">
+					<label class="form-label">ID администраторов (через запятую)</label>
+					<input type="text" id="botAdminIdsInput" class="search-input" placeholder="123456789, 987654321">
+				</div>
+				<div class="form-group">
+					<label class="form-label">Публичный URL панели (для ссылок /d/token)</label>
+					<input type="text" id="botPublicUrlInput" class="search-input" placeholder="https://vpn.example.com (если пусто — авто)">
+				</div>
+				<div class="form-row-3">
+					<button class="btn btn-success" style="justify-content:center;" onclick="controlBot('start')">▶️ Старт</button>
+					<button class="btn" style="justify-content:center;" onclick="controlBot('restart')">🔄 Рестарт</button>
+					<button class="btn btn-danger" style="justify-content:center;" onclick="controlBot('stop')">⏹️ Стоп</button>
+				</div>
+			</div>
+
+			<div class="settings-card">
+				<h3>🎁 Реферальная ссылка (бесплатный ключ)</h3>
+				<p class="card-desc">Выдача 1 бесплатного ключа на Telegram ID по ссылке или кодовому слову</p>
+				<div class="switch-row">
+					<div class="switch-info">
+						<strong>Разрешить получение бесплатного ключа</strong>
+						<span>По deep-link ссылке или вводу кодового слова</span>
+					</div>
+					<label class="toggle-switch"><input type="checkbox" id="botRefEnabledToggle"><span class="toggle-slider"></span></label>
+				</div>
+				<div class="form-group">
+					<label class="form-label">Кодовое слово для реф-ссылки</label>
+					<input type="text" id="botRefKeywordInput" class="search-input" placeholder="freevpn" oninput="updateBotRefPreview()">
+				</div>
+				<div class="form-group">
+					<label class="form-label">Готовая реферальная ссылка</label>
+					<div style="display:flex; gap:8px;">
+						<input type="text" id="botRefLinkPreview" class="search-input" readonly>
+						<button class="btn btn-primary btn-sm" onclick="copyBotRefLink()">📋 Копировать</button>
+					</div>
+				</div>
+				<div class="form-row-2">
+					<div class="form-group">
+						<label class="form-label">Срок ключа (дней, 0 = ∞)</label>
+						<input type="number" min="0" id="botRefTtlInput" class="search-input" value="7">
+					</div>
+					<div class="form-group">
+						<label class="form-label">Лимит трафика (ГБ, 0 = ∞)</label>
+						<input type="number" min="0" step="0.5" id="botRefLimitInput" class="search-input" value="0">
+					</div>
+				</div>
+			</div>
+		</div>
+
+		<div class="settings-grid" style="margin-bottom:20px;">
+			<div class="settings-card">
+				<h3>💳 Способы оплаты</h3>
+				<p class="card-desc">Можно включить только Stars, только ЮKassa или оба варианта сразу</p>
+				<div class="switch-row">
+					<div class="switch-info">
+						<strong>⭐ Telegram Stars (XTR)</strong>
+						<span>Работает по всему миру, без сторонних мерчантов</span>
+					</div>
+					<label class="toggle-switch"><input type="checkbox" id="botPayStarsToggle"><span class="toggle-slider"></span></label>
+				</div>
+				<div class="switch-row">
+					<div class="switch-info">
+						<strong>💳 ЮKassa (Рубли ₽) — <span style="color:#f59e0b;">только для России 🇷🇺</span></strong>
+						<span>Работает только для карт и аккаунтов РФ (через @BotFather → Payments)</span>
+					</div>
+					<label class="toggle-switch"><input type="checkbox" id="botPayYookassaToggle"><span class="toggle-slider"></span></label>
+				</div>
+				<div class="form-group">
+					<label class="form-label">ЮKassa Provider Token (из @BotFather, только для РФ)</label>
+					<input type="text" id="botYookassaTokenInput" class="search-input" placeholder="381764678:TEST:...">
+				</div>
+			</div>
+
+			<div class="settings-card">
+				<div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+					<h3>🏷️ Тарифы и цены (⭐ Stars / ₽ Рубли)</h3>
+					<button class="btn btn-sm btn-primary" onclick="addBotTariffRow()">➕ Тариф</button>
+				</div>
+				<p class="card-desc">Указывайте отдельную цену в звёздах и в рублях для каждого тарифа</p>
+				<div id="botTariffsContainer" style="display:flex; flex-direction:column; gap:10px; max-height:320px; overflow-y:auto;"></div>
+			</div>
+		</div>
+
+		<div class="chart-wrapper" style="margin-bottom:20px;">
+			<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:16px;">
+				<div>
+					<h3>📝 Редактор текстов и инструкций бота</h3>
+					<p style="font-size:12.5px; color:var(--text-muted);">В инструкции можно использовать переменные <code>{client_name}</code> и <code>{panel_url}</code></p>
+				</div>
+				<div style="display:flex; gap:8px; flex-wrap:wrap;">
+					<button class="btn btn-warning btn-sm" onclick="resetBotTexts()">↺ Сбросить тексты</button>
+					<button class="btn btn-primary" onclick="saveBotSettings()">💾 Сохранить всё и применить</button>
+				</div>
+			</div>
+			<div class="settings-grid">
+				<div class="form-group">
+					<label class="form-label">👋 Приветствие (/start)</label>
+					<textarea id="botTextWelcome" class="textarea-input" rows="6"></textarea>
+				</div>
+				<div class="form-group">
+					<label class="form-label">🚀 Почему наш VPN лучший</label>
+					<textarea id="botTextWhyBest" class="textarea-input" rows="6"></textarea>
+				</div>
+				<div class="form-group">
+					<label class="form-label">🔐 Инструкция по подключению OpenVPN</label>
+					<textarea id="botTextInstruction" class="textarea-input" rows="12"></textarea>
+				</div>
+				<div class="form-group">
+					<label class="form-label">🆘 Текст поддержки</label>
+					<textarea id="botTextSupport" class="textarea-input" rows="6"></textarea>
+				</div>
+			</div>
+		</div>
+
+		<div class="chart-wrapper">
+			<h3>🧾 Последние оплаты в боте</h3>
+			<div class="domains-list-box" id="botRecentPaymentsBox" style="max-height:260px; overflow-y:auto;"></div>
+		</div>
+	</div>
+
 	<!-- VIEW: SETTINGS -->
 	<div id="tab-settings" class="tab-view">
 		<div class="settings-grid">
@@ -1440,7 +1585,7 @@ applyTheme(currentTheme);
 const RU_TO_EN = {
 	"Создать": "Create", "Бэкап": "Backup", "Выйти": "Logout", "Сервер:": "Server:", "Онлайн:": "Online:",
 	"👥 Клиенты": "👥 Clients", "📈 Скорость": "📈 Speed", "🌐 Сайты": "🌐 Sites", "📊 Инфографика": "📊 Infographics",
-	"⚡ Лимиты": "⚡ Limits", "🔀 Маршрутизация": "🔀 Routing", "⚙️ Конфигурация": "⚙️ Config", "🔐 Аккаунт": "🔐 Account",
+	"⚡ Лимиты": "⚡ Limits", "🔀 Маршрутизация": "🔀 Routing", "⚙️ Конфигурация": "⚙️ Config", "🤖 Telegram-бот": "🤖 Telegram Bot", "🔐 Аккаунт": "🔐 Account",
 	"Все активные": "All Active", "🟢 Только онлайн": "🟢 Online only", "⚪ Только офлайн": "⚪ Offline only",
 	"⏸️ На паузе": "⏸️ Paused", "🚫 Отозванные": "🚫 Revoked", "🟢 Сначала онлайн": "🟢 Online first",
 	"⬇️ По трафику": "⬇️ By Traffic", "🔤 По имени": "🔤 By Name", "По 20": "20 / page", "По 50": "50 / page", "По 100": "100 / page",
@@ -1718,6 +1863,7 @@ function switchTab(tabId) {
 	document.getElementById(tabId).classList.add('active');
 
 	if (tabId === 'tab-config') loadConfigView();
+	if (tabId === 'tab-bot') loadBotView();
 	if (tabId === 'tab-routing') loadRoutingView();
 	if (tabId === 'tab-settings') loadSettingsView();
 	if (tabId === 'tab-infographics') loadInfographicsView();
@@ -2493,6 +2639,159 @@ async function processRestoreFile(e) {
 	if (d.success) { showToast('✅ Восстановлено'); setTimeout(() => location.reload(), 1200); }
 }
 
+let botTariffsState = [];
+let botUsernameCache = '';
+
+function updateBotRefPreview() {
+	const kw = (document.getElementById('botRefKeywordInput')?.value || '').trim();
+	const uname = botUsernameCache || '<username_бота>';
+	const el = document.getElementById('botRefLinkPreview');
+	if (el) el.value = kw ? `https://t.me/${uname}?start=${encodeURIComponent(kw)}` : `https://t.me/${uname}`;
+}
+
+function copyBotRefLink() {
+	const val = document.getElementById('botRefLinkPreview')?.value || '';
+	if (val) copyToClipboard(val).then(() => showToast('✅ Ссылка скопирована'));
+}
+
+function renderBotTariffs() {
+	const box = document.getElementById('botTariffsContainer');
+	if (!box) return;
+	if (!botTariffsState.length) {
+		box.innerHTML = `<div style="padding:14px; text-align:center; color:var(--text-muted);">Тарифы не добавлены</div>`;
+		return;
+	}
+	const headerRow = `
+		<div style="display:grid; grid-template-columns: 1.4fr 0.7fr 0.7fr 0.8fr 0.8fr 32px; gap:6px; padding:0 10px; font-size:10.5px; color:var(--text-muted); font-weight:600;">
+			<span>Название</span><span>Дни</span><span>ГБ</span><span>⭐ Stars</span><span>₽ РФ</span><span></span>
+		</div>
+	`;
+	box.innerHTML = headerRow + botTariffsState.map((tr, idx) => `
+		<div style="background:var(--bg-input); border:1px solid var(--border-subtle); border-radius:var(--radius-sm); padding:10px; display:grid; grid-template-columns: 1.4fr 0.7fr 0.7fr 0.8fr 0.8fr auto; gap:6px; align-items:center;">
+			<input type="text" class="search-input" style="padding:6px 8px; font-size:12px; min-width:0;" value="${escapeHtml(tr.title || '')}" placeholder="Название" oninput="botTariffsState[${idx}].title=this.value">
+			<input type="number" min="0" class="search-input" style="padding:6px 8px; font-size:12px; min-width:0;" value="${tr.days || 0}" placeholder="Дни" title="Срок (дней)" oninput="botTariffsState[${idx}].days=parseInt(this.value)||0">
+			<input type="number" min="0" step="1" class="search-input" style="padding:6px 8px; font-size:12px; min-width:0;" value="${tr.limit_gb || 0}" placeholder="ГБ" title="Лимит ГБ (0=∞)" oninput="botTariffsState[${idx}].limit_gb=parseFloat(this.value)||0">
+			<input type="number" min="0" class="search-input" style="padding:6px 8px; font-size:12px; min-width:0;" value="${tr.stars || 0}" placeholder="⭐" title="Цена в Stars" oninput="botTariffsState[${idx}].stars=parseInt(this.value)||0">
+			<input type="number" min="0" class="search-input" style="padding:6px 8px; font-size:12px; min-width:0;" value="${tr.rub || 0}" placeholder="₽" title="Цена в рублях (ЮKassa РФ)" oninput="botTariffsState[${idx}].rub=parseInt(this.value)||0">
+			<button class="btn btn-sm btn-danger" onclick="removeBotTariffRow(${idx})">✕</button>
+		</div>
+	`).join('');
+}
+
+function addBotTariffRow() {
+	botTariffsState.push({ id: `t${Date.now()}`, title: 'Новый тариф', days: 30, limit_gb: 0, stars: 100, rub: 199 });
+	renderBotTariffs();
+}
+
+function removeBotTariffRow(idx) {
+	botTariffsState.splice(idx, 1);
+	renderBotTariffs();
+}
+
+async function loadBotView() {
+	const r = await fetch('/api/bot/status');
+	const d = await r.json();
+	if (!d.success) return;
+
+	const rt = d.runtime || {};
+	const s = d.settings || {};
+	const st = d.stats || {};
+	botUsernameCache = rt.bot_username || '';
+
+	const badge = document.getElementById('botRuntimeBadge');
+	const hint = document.getElementById('botRuntimeHint');
+	if (rt.running) {
+		badge.textContent = `🟢 Запущен (@${rt.bot_username})`;
+		badge.style.color = '#34d399';
+		hint.textContent = `Активен бот @${rt.bot_username}`;
+	} else if (rt.last_error) {
+		badge.textContent = '🔴 Ошибка';
+		badge.style.color = '#f87171';
+		hint.textContent = rt.last_error;
+	} else {
+		badge.textContent = '⚪ Остановлен';
+		badge.style.color = 'var(--text-muted)';
+		hint.textContent = rt.available ? 'Бот выключен' : 'Установите aiogram>=3.10.0';
+	}
+
+	document.getElementById('botStatUsers').textContent = st.users_count || 0;
+	document.getElementById('botStatStars').textContent = `${st.stars_total || 0} ⭐`;
+	document.getElementById('botStatRub').textContent = `${st.rub_total || 0} ₽`;
+
+	document.getElementById('botEnabledToggle').checked = s.bot_enabled === '1';
+	document.getElementById('botTokenInput').value = s.bot_token || '';
+	document.getElementById('botAdminIdsInput').value = s.bot_admin_ids || '';
+	document.getElementById('botPublicUrlInput').value = s.bot_public_url || '';
+	document.getElementById('botRefEnabledToggle').checked = s.bot_ref_enabled === '1';
+	document.getElementById('botRefKeywordInput').value = s.bot_ref_keyword || '';
+	document.getElementById('botRefTtlInput').value = s.bot_ref_ttl_days || '7';
+	document.getElementById('botRefLimitInput').value = s.bot_ref_limit_gb || '0';
+	document.getElementById('botPayStarsToggle').checked = s.bot_pay_stars_enabled === '1';
+	document.getElementById('botPayYookassaToggle').checked = s.bot_pay_yookassa_enabled === '1';
+	document.getElementById('botYookassaTokenInput').value = s.bot_yookassa_provider_token || '';
+	document.getElementById('botTextWelcome').value = s.bot_text_welcome || '';
+	document.getElementById('botTextWhyBest').value = s.bot_text_why_best || '';
+	document.getElementById('botTextInstruction').value = s.bot_text_instruction || '';
+	document.getElementById('botTextSupport').value = s.bot_text_support || '';
+
+	try { botTariffsState = JSON.parse(s.bot_tariffs_json || '[]'); } catch (e) { botTariffsState = []; }
+	renderBotTariffs();
+	updateBotRefPreview();
+
+	const payBox = document.getElementById('botRecentPaymentsBox');
+	const pays = st.recent_payments || [];
+	payBox.innerHTML = pays.map(p => `
+		<div class="domain-row">
+			<span class="domain-name">TG ${p.tg_id} → ${escapeHtml(p.client_name)} (+${p.days} дн.)</span>
+			<span class="domain-time">${p.amount} ${p.currency} (${p.provider}) • ${formatTs(p.created_at)}</span>
+		</div>
+	`).join('') || `<div style="padding:18px; text-align:center; color:var(--text-muted);">Оплат пока нет</div>`;
+}
+
+async function saveBotSettings() {
+	const r = await fetch('/api/bot/settings', {
+		method: 'POST',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify({
+			bot_enabled: document.getElementById('botEnabledToggle').checked ? '1' : '0',
+			bot_token: document.getElementById('botTokenInput').value.trim(),
+			bot_admin_ids: document.getElementById('botAdminIdsInput').value.trim(),
+			bot_public_url: document.getElementById('botPublicUrlInput').value.trim(),
+			bot_ref_enabled: document.getElementById('botRefEnabledToggle').checked ? '1' : '0',
+			bot_ref_keyword: document.getElementById('botRefKeywordInput').value.trim(),
+			bot_ref_ttl_days: parseInt(document.getElementById('botRefTtlInput').value) || 0,
+			bot_ref_limit_gb: parseFloat(document.getElementById('botRefLimitInput').value) || 0,
+			bot_pay_stars_enabled: document.getElementById('botPayStarsToggle').checked ? '1' : '0',
+			bot_pay_yookassa_enabled: document.getElementById('botPayYookassaToggle').checked ? '1' : '0',
+			bot_yookassa_provider_token: document.getElementById('botYookassaTokenInput').value.trim(),
+			tariffs: botTariffsState,
+			bot_text_welcome: document.getElementById('botTextWelcome').value,
+			bot_text_why_best: document.getElementById('botTextWhyBest').value,
+			bot_text_instruction: document.getElementById('botTextInstruction').value,
+			bot_text_support: document.getElementById('botTextSupport').value,
+		})
+	});
+	const d = await r.json();
+	if (d.success) showToast('✅ ' + (d.message || 'Настройки бота сохранены'));
+	else showToast('❌ ' + (d.message || 'Ошибка'), 'error');
+	loadBotView();
+}
+
+async function controlBot(action) {
+	const r = await fetch(`/api/bot/control/${action}`, { method: 'POST' });
+	const d = await r.json();
+	if (d.success) showToast('✅ ' + (d.message || 'OK'));
+	else showToast('❌ ' + (d.message || 'Ошибка'), 'error');
+	loadBotView();
+}
+
+async function resetBotTexts() {
+	if (!confirm('Сбросить тексты бота на стандартные?')) return;
+	const r = await fetch('/api/bot/reset-texts', { method: 'POST' });
+	const d = await r.json();
+	if (d.success) { showToast('✅ Тексты сброшены'); loadBotView(); }
+}
+
 document.addEventListener('DOMContentLoaded', async () => {
 	document.getElementById('pageSizeSelect').value = String(pageSize);
 	initSpeedChart();
@@ -2570,7 +2869,7 @@ LANDING_HTML = r"""
 	<div class="logo">🛡️</div>
 	<h1>{client_name}</h1>
 	<div class="qr-box"><canvas id="qrCanvas"></canvas></div>
-	<a href="/d/{token}/raw" class="btn">⬇️ Скачать .ovpn профиль</a>
+	<a href="/d/{token}/raw" class="btn">⬇️ Download .ovpn</a>
 	<a href="openvpn://import-profile/{raw_url}" class="btn btn-outline">⚡ Connect OpenVPN</a>
 </div>
 <script>

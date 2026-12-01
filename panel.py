@@ -48,6 +48,7 @@ from database import (
     get_setting,
     hash_password,
     init_db,
+    invalidate_settings_cache,
     set_bulk_client_speed_limits,
     set_setting,
     set_settings_bulk,
@@ -88,6 +89,14 @@ from network_manager import (
     setup_remote_tunnel_sync,
     task_tracker,
 )
+from database import (
+    DEFAULT_BOT_INSTRUCTION,
+    DEFAULT_BOT_SUPPORT,
+    DEFAULT_BOT_TARIFFS_JSON,
+    DEFAULT_BOT_WELCOME,
+    DEFAULT_BOT_WHY_BEST,
+)
+from telegram_bot import bot_manager
 from ui_templates import LANDING_HTML, LOGIN_HTML, MAIN_HTML
 
 SECRET_KEY = os.getenv("SECRET_KEY") or secrets.token_hex(32)
@@ -119,7 +128,10 @@ async def lifespan(application: FastAPI):
     from openvpn_manager import domain_sniffer_worker
 
     task_sniffer = asyncio.create_task(domain_sniffer_worker())
+    bot_manager.set_token_encoder(encode_client_name)
+    await bot_manager.sync_with_settings()
     yield
+    await bot_manager.stop()
     task_speed.cancel()
     task_sniffer.cancel()
     await asyncio.to_thread(flush_traffic_deltas_to_db)
@@ -1164,6 +1176,9 @@ async def api_restore(file: UploadFile = File(...)):
             return True, "OK"
 
         ok, msg = await asyncio.to_thread(_do_restore)
+        if ok:
+            invalidate_settings_cache()
+            await bot_manager.sync_with_settings()
         return {"success": ok, "message": msg}
     except Exception as e:
         return {"success": False, "message": str(e)}
@@ -1447,6 +1462,136 @@ async def api_del_sniffer_ignored(item_id: int):
         return True
 
     await asyncio.to_thread(_del)
+    return {"success": True}
+
+
+# ============================================================
+# TELEGRAM BOT API
+# ============================================================
+
+@app.get("/api/bot/status")
+async def api_bot_status():
+    def _collect():
+        s = get_all_settings()
+        with get_db() as conn:
+            u_cnt = conn.execute("SELECT COUNT(*) as c FROM bot_users").fetchone()["c"]
+            p_cnt = conn.execute("SELECT COUNT(*) as c FROM bot_payments").fetchone()["c"]
+            stars_sum = conn.execute(
+                "SELECT COALESCE(SUM(amount), 0) as s FROM bot_payments WHERE currency='XTR'"
+            ).fetchone()["s"]
+            rub_sum = conn.execute(
+                "SELECT COALESCE(SUM(amount), 0) as s FROM bot_payments WHERE currency='RUB'"
+            ).fetchone()["s"]
+            recent_payments = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT tg_id, provider, amount, currency, days, client_name, created_at "
+                    "FROM bot_payments ORDER BY id DESC LIMIT 20"
+                ).fetchall()
+            ]
+        return {
+            "settings": {
+                "bot_enabled": s.get("bot_enabled", "0"),
+                "bot_token": s.get("bot_token", ""),
+                "bot_admin_ids": s.get("bot_admin_ids", ""),
+                "bot_public_url": s.get("bot_public_url", ""),
+                "bot_ref_enabled": s.get("bot_ref_enabled", "1"),
+                "bot_ref_keyword": s.get("bot_ref_keyword", "freevpn"),
+                "bot_ref_ttl_days": s.get("bot_ref_ttl_days", "7"),
+                "bot_ref_limit_gb": s.get("bot_ref_limit_gb", "0"),
+                "bot_pay_stars_enabled": s.get("bot_pay_stars_enabled", "1"),
+                "bot_pay_yookassa_enabled": s.get("bot_pay_yookassa_enabled", "0"),
+                "bot_yookassa_provider_token": s.get("bot_yookassa_provider_token", ""),
+                "bot_tariffs_json": s.get("bot_tariffs_json", DEFAULT_BOT_TARIFFS_JSON),
+                "bot_text_welcome": s.get("bot_text_welcome", DEFAULT_BOT_WELCOME),
+                "bot_text_why_best": s.get("bot_text_why_best", DEFAULT_BOT_WHY_BEST),
+                "bot_text_instruction": s.get("bot_text_instruction", DEFAULT_BOT_INSTRUCTION),
+                "bot_text_support": s.get("bot_text_support", DEFAULT_BOT_SUPPORT),
+            },
+            "stats": {
+                "users_count": u_cnt,
+                "payments_count": p_cnt,
+                "stars_total": stars_sum,
+                "rub_total": rub_sum,
+                "recent_payments": recent_payments,
+            },
+        }
+
+    data = await asyncio.to_thread(_collect)
+    return {"success": True, "runtime": bot_manager.get_status(), **data}
+
+
+@app.post("/api/bot/settings")
+async def api_bot_save_settings(request: Request):
+    try:
+        data = await request.json()
+        updates = {
+            "bot_enabled": "1" if str(data.get("bot_enabled", "0")) in ("1", "true", "True") else "0",
+            "bot_token": str(data.get("bot_token", "")).strip(),
+            "bot_admin_ids": str(data.get("bot_admin_ids", "")).strip(),
+            "bot_public_url": str(data.get("bot_public_url", "")).strip(),
+            "bot_ref_enabled": "1" if str(data.get("bot_ref_enabled", "0")) in ("1", "true", "True") else "0",
+            "bot_ref_keyword": str(data.get("bot_ref_keyword", "")).strip(),
+            "bot_ref_ttl_days": str(max(0, int(data.get("bot_ref_ttl_days", 7) or 0))),
+            "bot_ref_limit_gb": str(max(0.0, float(data.get("bot_ref_limit_gb", 0) or 0))),
+            "bot_pay_stars_enabled": "1" if str(data.get("bot_pay_stars_enabled", "0")) in ("1", "true", "True") else "0",
+            "bot_pay_yookassa_enabled": "1" if str(data.get("bot_pay_yookassa_enabled", "0")) in ("1", "true", "True") else "0",
+            "bot_yookassa_provider_token": str(data.get("bot_yookassa_provider_token", "")).strip(),
+            "bot_text_welcome": str(data.get("bot_text_welcome", DEFAULT_BOT_WELCOME)),
+            "bot_text_why_best": str(data.get("bot_text_why_best", DEFAULT_BOT_WHY_BEST)),
+            "bot_text_instruction": str(data.get("bot_text_instruction", DEFAULT_BOT_INSTRUCTION)),
+            "bot_text_support": str(data.get("bot_text_support", DEFAULT_BOT_SUPPORT)),
+        }
+
+        tariffs = data.get("tariffs")
+        if isinstance(tariffs, list):
+            clean_tariffs = []
+            for idx, tr in enumerate(tariffs):
+                clean_tariffs.append({
+                    "id": str(tr.get("id") or f"t{idx+1}"),
+                    "title": str(tr.get("title") or f"Тариф {idx+1}").strip(),
+                    "days": max(0, int(tr.get("days", 30) or 0)),
+                    "limit_gb": max(0.0, float(tr.get("limit_gb", 0) or 0)),
+                    "stars": max(0, int(tr.get("stars", 0) or 0)),
+                    "rub": max(0, int(tr.get("rub", 0) or 0)),
+                })
+            updates["bot_tariffs_json"] = json.dumps(clean_tariffs, ensure_ascii=False)
+
+        await asyncio.to_thread(set_settings_bulk, updates)
+        ok, msg = await bot_manager.sync_with_settings()
+        return {"success": ok, "message": msg, "runtime": bot_manager.get_status()}
+    except Exception as e:
+        return {"success": False, "message": str(e)}
+
+
+@app.post("/api/bot/control/{action}")
+async def api_bot_control(action: str):
+    if action == "start":
+        await asyncio.to_thread(set_setting, "bot_enabled", "1")
+        ok, msg = await bot_manager.start()
+    elif action == "stop":
+        await asyncio.to_thread(set_setting, "bot_enabled", "0")
+        await bot_manager.stop()
+        ok, msg = True, "Бот остановлен"
+    elif action == "restart":
+        await asyncio.to_thread(set_setting, "bot_enabled", "1")
+        ok, msg = await bot_manager.restart()
+    else:
+        return {"success": False, "message": "Invalid action"}
+    return {"success": ok, "message": msg, "runtime": bot_manager.get_status()}
+
+
+@app.post("/api/bot/reset-texts")
+async def api_bot_reset_texts():
+    await asyncio.to_thread(
+        set_settings_bulk,
+        {
+            "bot_text_welcome": DEFAULT_BOT_WELCOME,
+            "bot_text_why_best": DEFAULT_BOT_WHY_BEST,
+            "bot_text_instruction": DEFAULT_BOT_INSTRUCTION,
+            "bot_text_support": DEFAULT_BOT_SUPPORT,
+        },
+    )
     return {"success": True}
 
 
