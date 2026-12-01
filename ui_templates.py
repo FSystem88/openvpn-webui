@@ -804,7 +804,8 @@ MAIN_HTML = r"""
 		.d-tab-view.active { display: block; }
 
 		.domains-list-box { background: var(--bg-input); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); padding: 6px; }
-		.domain-row { display: flex; justify-content: space-between; align-items: center; padding: 10px 14px; border-radius: 6px; font-size: 13px; gap: 10px; transition: background 0.15s; }
+		.domain-row { display: flex; justify-content: space-between; align-items: center; padding: 10px 14px; border-radius: 6px; font-size: 13px; gap: 10px; transition: background 0.15s; border-bottom: 1px dashed var(--border-subtle); }
+		.domain-row:last-child { border-bottom: none; }
 		.domain-row-main { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1; }
 		.domain-row-meta { display: flex; align-items: center; gap: 12px; }
 		.domain-row:hover { background: #1e293b; }
@@ -858,10 +859,13 @@ MAIN_HTML = r"""
 		@media (max-width: 1024px) { .hardware-bar { grid-template-columns: repeat(2, 1fr); } }
 		@media (max-width: 768px) {
 			body { padding: 12px 10px 40px; }
-			.domain-row { flex-direction: column; align-items: stretch !important; gap: 8px !important; padding: 12px 10px !important; }
-			.domain-row-main { display: flex; align-items: flex-start; gap: 8px; width: 100%; }
-			.domain-row-meta { display: flex; justify-content: space-between; align-items: center; width: 100%; padding-top: 4px; border-top: 1px dashed var(--border-subtle); }
-			.domain-name { word-break: break-all !important; white-space: normal !important; line-height: 1.4 !important; font-size: 13px !important; }
+			.domain-row { gap: 8px !important; padding: 10px !important; }
+			.domain-row:has(.domain-row-main) { flex-direction: column !important; align-items: stretch !important; gap: 6px !important; }
+			.domain-row-main { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; width: 100%; }
+			.domain-row-meta { display: flex; justify-content: space-between; align-items: center; width: 100%; padding-top: 2px; }
+			.domain-name { flex: 1; min-width: 0; word-break: break-word !important; white-space: normal !important; line-height: 1.4 !important; font-size: 13px !important; }
+			.domain-row-main .domain-name { order: 3; flex: 1 1 100%; font-size: 13.5px !important; }
+			.domain-row > .btn { flex-shrink: 0; }
 			.header { padding: 14px; border-radius: var(--radius-lg); }
 			.brand-text h1 { font-size: 16px; }
 			.brand-text p { font-size: 11px; }
@@ -1249,6 +1253,14 @@ MAIN_HTML = r"""
 					<label class="form-label">Публичный URL панели (для ссылок /d/token)</label>
 					<input type="text" id="botPublicUrlInput" class="search-input" placeholder="https://vpn.example.com (если пусто — авто)">
 				</div>
+				<div class="form-group">
+					<label class="form-label">HTTP-прокси для Telegram (опционально)</label>
+					<input type="text" id="botProxyUrlInput" class="search-input" placeholder="http://user:pass@1.2.3.4:8080">
+				</div>
+				<div class="form-group">
+					<label class="form-label">Локальный / кастомный Bot API сервер (опционально)</label>
+					<input type="text" id="botApiUrlInput" class="search-input" placeholder="http://127.0.0.1:8081 (пусто = api.telegram.org)">
+				</div>
 				<div class="form-row-3">
 					<button class="btn btn-success" style="justify-content:center;" onclick="controlBot('start')">▶️ Старт</button>
 					<button class="btn" style="justify-content:center;" onclick="controlBot('restart')">🔄 Рестарт</button>
@@ -1335,22 +1347,22 @@ MAIN_HTML = r"""
 					<button class="btn btn-primary" onclick="saveBotSettings()">💾 Сохранить всё и применить</button>
 				</div>
 			</div>
-			<div class="settings-grid">
+			<div class="form-row-2" style="gap:16px;">
 				<div class="form-group">
 					<label class="form-label">👋 Приветствие (/start)</label>
-					<textarea id="botTextWelcome" class="textarea-input" rows="6"></textarea>
+					<textarea id="botTextWelcome" class="textarea-input" rows="7" style="width:100%;"></textarea>
 				</div>
 				<div class="form-group">
 					<label class="form-label">🚀 Почему наш VPN лучший</label>
-					<textarea id="botTextWhyBest" class="textarea-input" rows="6"></textarea>
+					<textarea id="botTextWhyBest" class="textarea-input" rows="7" style="width:100%;"></textarea>
 				</div>
 				<div class="form-group">
 					<label class="form-label">🔐 Инструкция по подключению OpenVPN</label>
-					<textarea id="botTextInstruction" class="textarea-input" rows="12"></textarea>
+					<textarea id="botTextInstruction" class="textarea-input" rows="12" style="width:100%;"></textarea>
 				</div>
 				<div class="form-group">
 					<label class="form-label">🆘 Текст поддержки</label>
-					<textarea id="botTextSupport" class="textarea-input" rows="6"></textarea>
+					<textarea id="botTextSupport" class="textarea-input" rows="12" style="width:100%;"></textarea>
 				</div>
 			</div>
 		</div>
@@ -1654,6 +1666,30 @@ const RU_TO_EN = {
 	"📥 Скачать архив": "📥 Download archive", "📤 Восстановить из файла": "📤 Restore from file", 
 	"Общий лимит скорости (МБ/с)": "Global speed limit (MB/s)",
 	"0.5 МБ/с": "0.5 MB/s", "1 МБ/с": "1 MB/s", "2 МБ/с": "2 MB/s", "5 МБ/с": "5 MB/s", "10 МБ/с": "10 MB/s", "∞ Без лимита": "∞ Unlimited",
+	"🤖 Статус бота": "🤖 Bot Status", "👥 Пользователей": "👥 Users", "⭐ Оплачено Stars": "⭐ Paid (Stars)", "💳 Оплачено ЮKassa": "💳 Paid (YooKassa)",
+	"⚪ Остановлен": "⚪ Stopped", "🤖 Основные настройки бота (aiogram 3)": "🤖 Bot Core Settings (aiogram 3)",
+	"Управление запуском, токеном и правами администратора": "Control startup, token and admin permissions",
+	"Включить Telegram-бота": "Enable Telegram Bot", "Запускается автоматически вместе с панелью": "Starts automatically with the panel",
+	"Токен бота (от @BotFather)": "Bot Token (from @BotFather)", "ID администраторов (через запятую)": "Admin IDs (comma-separated)",
+	"Публичный URL панели (для ссылок /d/token)": "Public Panel URL (for /d/token links)",
+	"HTTP-прокси для Telegram (опционально)": "HTTP Proxy for Telegram (optional)",
+	"Локальный / кастомный Bot API сервер (опционально)": "Local / Custom Bot API Server (optional)",
+	"🎁 Реферальная ссылка (бесплатный ключ)": "🎁 Referral Link (Free Key)",
+	"Выдача 1 бесплатного ключа на Telegram ID по ссылке или кодовому слову": "Issues 1 free key per Telegram ID via link or keyword",
+	"Разрешить получение бесплатного ключа": "Allow free key claims", "По deep-link ссылке или вводу кодового слова": "Via deep-link or keyword input",
+	"Кодовое слово для реф-ссылки": "Referral keyword", "Готовая реферальная ссылка": "Generated referral link", "📋 Копировать": "📋 Copy",
+	"Срок ключа (дней, 0 = ∞)": "Key TTL (days, 0 = ∞)", "Лимит трафика (ГБ, 0 = ∞)": "Traffic limit (GB, 0 = ∞)",
+	"💳 Способы оплаты": "💳 Payment Methods", "Можно включить только Stars, только ЮKassa или оба варианта сразу": "Enable Stars, YooKassa, or both",
+	"⭐ Telegram Stars (XTR)": "⭐ Telegram Stars (XTR)", "Работает по всему миру, без сторонних мерчантов": "Works worldwide, no external merchant needed",
+	"только для России 🇷🇺": "Russia only 🇷🇺", "Работает только для карт и аккаунтов РФ (через @BotFather → Payments)": "Works only for Russian cards & accounts (via @BotFather → Payments)",
+	"ЮKassa Provider Token (из @BotFather, только для РФ)": "YooKassa Provider Token (from @BotFather, Russia only)",
+	"🏷️ Тарифы и цены (⭐ Stars / ₽ Рубли)": "🏷️ Tariffs & Prices (⭐ Stars / ₽ RUB)", "➕ Тариф": "➕ Tariff",
+	"Указывайте отдельную цену в звёздах и в рублях для каждого тарифа": "Set separate prices in Stars and RUB per tariff",
+	"📝 Редактор текстов и инструкций бота": "📝 Bot Texts & Instructions Editor",
+	"↺ Сбросить тексты": "↺ Reset Texts", "💾 Сохранить всё и применить": "💾 Save All & Apply",
+	"👋 Приветствие (/start)": "👋 Welcome (/start)", "🚀 Почему наш VPN лучший": "🚀 Why Our VPN Is Best",
+	"🔐 Инструкция по подключению OpenVPN": "🔐 OpenVPN Setup Guide", "🆘 Текст поддержки": "🆘 Support Text",
+	"🧾 Последние оплаты в боте": "🧾 Recent Bot Payments",
 };
 
 const PLACEHOLDER_EN = {
@@ -1664,7 +1700,9 @@ const PLACEHOLDER_EN = {
 	"Пароль root": "Root password",
 	"Например: Ноутбук шефа": "e.g. Boss laptop",
 	"🔍 Фильтр...": "🔍 Filter...",
-	"Например: yandex.ru или google.com": "e.g. example.com"
+	"Например: yandex.ru или google.com": "e.g. example.com",
+	"https://vpn.example.com (если пусто — авто)": "https://vpn.example.com (empty = auto)",
+	"http://127.0.0.1:8081 (пусто = api.telegram.org)": "http://127.0.0.1:8081 (empty = api.telegram.org)"
 };
 
 const I18N_DYN = {
@@ -2354,7 +2392,7 @@ async function fetchTabGlobalDomains() {
 	box.innerHTML = list.map(item => `
 		<div class="domain-row">
 			<div class="domain-row-main">
-				<span style="font-size:11px; padding:3px 8px; border-radius:6px; background:rgba(59,130,246,0.15); color:#60a5fa; font-weight:600; font-family:'JetBrains Mono',monospace;">👤 ${item.client_name}</span>
+				<span style="font-size:11px; padding:3px 8px; border-radius:6px; background:rgba(59,130,246,0.15); color:#60a5fa; font-weight:600; font-family:'JetBrains Mono',monospace; white-space:nowrap;">👤 ${item.client_name}</span>
 				<span class="domain-name">${item.domain}</span>
 				${item.count > 1 ? `<span class="domain-count-badge">×${item.count}</span>` : ''}
 			</div>
@@ -2722,6 +2760,8 @@ async function loadBotView() {
 	document.getElementById('botTokenInput').value = s.bot_token || '';
 	document.getElementById('botAdminIdsInput').value = s.bot_admin_ids || '';
 	document.getElementById('botPublicUrlInput').value = s.bot_public_url || '';
+	document.getElementById('botProxyUrlInput').value = s.bot_proxy_url || '';
+	document.getElementById('botApiUrlInput').value = s.bot_api_url || '';
 	document.getElementById('botRefEnabledToggle').checked = s.bot_ref_enabled === '1';
 	document.getElementById('botRefKeywordInput').value = s.bot_ref_keyword || '';
 	document.getElementById('botRefTtlInput').value = s.bot_ref_ttl_days || '7';
@@ -2757,6 +2797,8 @@ async function saveBotSettings() {
 			bot_token: document.getElementById('botTokenInput').value.trim(),
 			bot_admin_ids: document.getElementById('botAdminIdsInput').value.trim(),
 			bot_public_url: document.getElementById('botPublicUrlInput').value.trim(),
+			bot_proxy_url: document.getElementById('botProxyUrlInput').value.trim(),
+			bot_api_url: document.getElementById('botApiUrlInput').value.trim(),
 			bot_ref_enabled: document.getElementById('botRefEnabledToggle').checked ? '1' : '0',
 			bot_ref_keyword: document.getElementById('botRefKeywordInput').value.trim(),
 			bot_ref_ttl_days: parseInt(document.getElementById('botRefTtlInput').value) || 0,
@@ -2778,6 +2820,11 @@ async function saveBotSettings() {
 }
 
 async function controlBot(action) {
+	if (action === 'start' || action === 'restart') {
+		document.getElementById('botEnabledToggle').checked = true;
+		await saveBotSettings();
+		return;
+	}
 	const r = await fetch(`/api/bot/control/${action}`, { method: 'POST' });
 	const d = await r.json();
 	if (d.success) showToast('✅ ' + (d.message || 'OK'));

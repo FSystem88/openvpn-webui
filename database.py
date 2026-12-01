@@ -324,6 +324,8 @@ def init_db() -> None:
             "bot_token": "",
             "bot_admin_ids": "",
             "bot_public_url": "",
+            "bot_proxy_url": "",
+            "bot_api_url": "",
             "bot_ref_enabled": "1",
             "bot_ref_keyword": "freevpn",
             "bot_ref_ttl_days": "7",

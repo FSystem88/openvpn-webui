@@ -19,9 +19,11 @@ from database import (
     get_setting,
     upsert_client_meta,
 )
+from network_manager import get_system_stats
 from openvpn_manager import (
     client_exists,
     create_client_sync,
+    domain_tracker,
     generate_config,
     get_pki_clients_fast,
     get_server_status,
@@ -29,8 +31,12 @@ from openvpn_manager import (
     unrevoke_client_sync,
 )
 
+import socket
+
 try:
     from aiogram import Bot, Dispatcher, F, Router
+    from aiogram.client.session.aiohttp import AiohttpSession
+    from aiogram.client.telegram import PRODUCTION, TelegramAPIServer
     from aiogram.filters import Command, CommandObject, CommandStart
     from aiogram.types import (
         BufferedInputFile,
@@ -268,6 +274,30 @@ class BotManager:
             inline_keyboard=[[InlineKeyboardButton(text="⬅️ В главное меню", callback_data="menu:home")]]
         )
 
+    async def _edit_or_send(
+        self,
+        call: "CallbackQuery",
+        text: str,
+        reply_markup: Optional["InlineKeyboardMarkup"] = None,
+    ) -> None:
+        try:
+            if call.message and call.message.text is not None:
+                await call.message.edit_text(
+                    text,
+                    reply_markup=reply_markup,
+                    disable_web_page_preview=True,
+                )
+                return
+        except Exception as e:
+            if "message is not modified" in str(e).lower():
+                return
+        if call.message:
+            await call.message.answer(
+                text,
+                reply_markup=reply_markup,
+                disable_web_page_preview=True,
+            )
+
     async def _send_key_bundle(self, bot: "Bot", chat_id: int, client_name: str, header: str = "") -> None:
         try:
             ovpn_text = await asyncio.to_thread(generate_config, client_name)
@@ -373,13 +403,13 @@ class BotManager:
             self._awaiting_keyword.discard(call.from_user.id)
             self._awaiting_admin_create.discard(call.from_user.id)
             welcome = get_setting("bot_text_welcome", DEFAULT_BOT_WELCOME)
-            await call.message.answer(welcome, reply_markup=self._main_menu_kb(call.from_user.id))
+            await self._edit_or_send(call, welcome, reply_markup=self._main_menu_kb(call.from_user.id))
             await call.answer()
 
         @router.callback_query(F.data == "menu:why")
         async def cb_why(call: CallbackQuery):
             text = get_setting("bot_text_why_best", DEFAULT_BOT_WHY_BEST)
-            await call.message.answer(text, reply_markup=self._back_kb(), disable_web_page_preview=True)
+            await self._edit_or_send(call, text, reply_markup=self._back_kb())
             await call.answer()
 
         @router.callback_query(F.data == "menu:instr")
@@ -389,13 +419,13 @@ class BotManager:
             url = self._build_share_url(cname) if cname and client_exists(cname) else ""
             text = get_setting("bot_text_instruction", DEFAULT_BOT_INSTRUCTION)
             text = text.replace("{client_name}", cname or "—").replace("{panel_url}", url or "—")
-            await call.message.answer(text, reply_markup=self._back_kb(), disable_web_page_preview=True)
+            await self._edit_or_send(call, text[:4096], reply_markup=self._back_kb())
             await call.answer()
 
         @router.callback_query(F.data == "menu:support")
         async def cb_support(call: CallbackQuery):
             text = get_setting("bot_text_support", DEFAULT_BOT_SUPPORT)
-            await call.message.answer(text, reply_markup=self._back_kb(), disable_web_page_preview=True)
+            await self._edit_or_send(call, text, reply_markup=self._back_kb())
             await call.answer()
 
         @router.callback_query(F.data == "menu:ref")
@@ -408,7 +438,8 @@ class BotManager:
                 await call.answer("Вы уже использовали бесплатный ключ", show_alert=True)
                 return
             self._awaiting_keyword.add(call.from_user.id)
-            await call.message.answer(
+            await self._edit_or_send(
+                call,
                 "🎁 Введите кодовое слово для получения бесплатного VPN-ключа:",
                 reply_markup=self._back_kb(),
             )
@@ -419,7 +450,8 @@ class BotManager:
             user = _get_bot_user(call.from_user.id)
             cname = (user or {}).get("client_name", "").strip()
             if not cname or not client_exists(cname):
-                await call.message.answer(
+                await self._edit_or_send(
+                    call,
                     "🔑 У вас пока нет активного ключа.\nВы можете купить тариф или получить бесплатный ключ по кодовому слову.",
                     reply_markup=self._main_menu_kb(call.from_user.id),
                 )
@@ -484,7 +516,8 @@ class BotManager:
                     )
                 ])
             kb_rows.append([InlineKeyboardButton(text="⬅️ В главное меню", callback_data="menu:home")])
-            await call.message.answer(
+            await self._edit_or_send(
+                call,
                 "\n".join(lines),
                 reply_markup=InlineKeyboardMarkup(inline_keyboard=kb_rows),
             )
@@ -528,7 +561,8 @@ class BotManager:
             kb_rows.append([InlineKeyboardButton(text="⬅️ Назад к тарифам", callback_data="menu:buy")])
 
             note = "\n\n⚠️ Оплата через ЮKassa доступна только для карт РФ." if yk_on else ""
-            await call.message.answer(
+            await self._edit_or_send(
+                call,
                 f"Выбран тариф: {title} ({days} дн.)\nВыберите способ оплаты:{note}",
                 reply_markup=InlineKeyboardMarkup(inline_keyboard=kb_rows),
             )
@@ -653,28 +687,248 @@ class BotManager:
                 await call.answer("Нет доступа", show_alert=True)
                 return
             srv = await asyncio.to_thread(get_server_status)
+            sys_st = await asyncio.to_thread(get_system_stats)
             pki = await asyncio.to_thread(get_pki_clients_fast)
+            meta_map = await asyncio.to_thread(get_all_client_meta)
+
             valid_cnt = sum(1 for v in pki.values() if v["status"] == "valid")
+            revoked_cnt = sum(1 for v in pki.values() if v["status"] == "revoked")
+            paused_cnt = sum(1 for n, m in meta_map.items() if m.get("is_paused") and n in pki)
             online_cnt = len(speed_monitor.online_clients)
+
             with get_db() as conn:
                 u_cnt = conn.execute("SELECT COUNT(*) as c FROM bot_users").fetchone()["c"]
                 p_cnt = conn.execute("SELECT COUNT(*) as c FROM bot_payments").fetchone()["c"]
+                tot_row = conn.execute(
+                    "SELECT COALESCE(SUM(bytes_recv), 0) as r, COALESCE(SUM(bytes_sent), 0) as s FROM traffic"
+                ).fetchone()
+                stars_sum = conn.execute(
+                    "SELECT COALESCE(SUM(amount), 0) as s FROM bot_payments WHERE currency='XTR'"
+                ).fetchone()["s"]
+                rub_sum = conn.execute(
+                    "SELECT COALESCE(SUM(amount), 0) as s FROM bot_payments WHERE currency='RUB'"
+                ).fetchone()["s"]
 
+            tot_down = int(tot_row["s"] or 0)
+            tot_up = int(tot_row["r"] or 0)
             text = (
                 f"👑 Админ-панель\n\n"
-                f"🖥️ Сервер OpenVPN: {'🟢 Активен' if srv.get('status') == 'active' else '🔴 Остановлен'}\n"
-                f"👥 Онлайн / Всего ключей: {online_cnt} / {valid_cnt}\n"
+                f"🖥️ OpenVPN: {'🟢 Активен' if srv.get('status') == 'active' else '🔴 Остановлен'} ({srv.get('domain')}:{srv.get('port')})\n"
+                f"💻 CPU: {sys_st.get('cpu', 0)}% | RAM: {sys_st.get('ram_used', 0)}/{sys_st.get('ram_total', 0)} MB\n"
+                f"💾 Disk: {sys_st.get('disk_used', 0)}/{sys_st.get('disk_total', 0)} GB | WG Ping: {sys_st.get('wg_ping', '—')}\n\n"
+                f"👥 Ключи: 🟢 {online_cnt} онлайн / {valid_cnt} активных\n"
+                f"⏸️ На паузе: {paused_cnt} | 🚫 Отозвано: {revoked_cnt}\n"
+                f"📊 Трафик: {_format_bytes(tot_down + tot_up)} (↓ {_format_bytes(tot_down)} / ↑ {_format_bytes(tot_up)})\n\n"
                 f"🤖 Пользователей бота: {u_cnt}\n"
-                f"💰 Успешных оплат: {p_cnt}"
+                f"💰 Оплат: {p_cnt} ({stars_sum} ⭐ / {rub_sum} ₽)"
             )
             kb = InlineKeyboardMarkup(
                 inline_keyboard=[
-                    [InlineKeyboardButton(text="➕ Выдать ключ по имени", callback_data="admin:create")],
+                    [InlineKeyboardButton(text="👥 Все ключи и статистика", callback_data="admin:list:0")],
+                    [
+                        InlineKeyboardButton(text="➕ Выдать ключ", callback_data="admin:create"),
+                        InlineKeyboardButton(text="🔄 Обновить", callback_data="menu:admin"),
+                    ],
                     [InlineKeyboardButton(text="⬅️ В главное меню", callback_data="menu:home")],
                 ]
             )
-            await call.message.answer(text, reply_markup=kb)
+            await self._edit_or_send(call, text, reply_markup=kb)
             await call.answer()
+
+        async def _render_admin_clients_page(call: CallbackQuery, page: int) -> None:
+            pki = await asyncio.to_thread(get_pki_clients_fast)
+            meta_map = await asyncio.to_thread(get_all_client_meta)
+            online_set = speed_monitor.online_clients
+
+            def _sort_key(cname: str):
+                st = pki[cname]["status"]
+                is_paused = bool(meta_map.get(cname, {}).get("is_paused", 0))
+                is_on = cname in online_set and not is_paused and st == "valid"
+                rank = 0 if is_on else (1 if st == "valid" and not is_paused else (2 if is_paused else 3))
+                return (rank, cname.lower())
+
+            all_names = sorted(pki.keys(), key=_sort_key)
+            per_page = 12
+            total = len(all_names)
+            total_pages = max(1, (total + per_page - 1) // per_page)
+            page = max(0, min(page, total_pages - 1))
+            chunk = all_names[page * per_page : (page + 1) * per_page]
+
+            kb_rows: List[List[InlineKeyboardButton]] = []
+            row_buf: List[InlineKeyboardButton] = []
+            for cname in chunk:
+                st = pki[cname]["status"]
+                is_paused = bool(meta_map.get(cname, {}).get("is_paused", 0))
+                is_on = cname in online_set and not is_paused and st == "valid"
+                icon = "🚫" if st == "revoked" else ("⏸️" if is_paused else ("🟢" if is_on else "⚪"))
+                cb = f"ac:{page}:{cname}"
+                if len(cb.encode("utf-8")) > 64:
+                    cb = f"aci:{page}:{all_names.index(cname)}"
+                row_buf.append(InlineKeyboardButton(text=f"{icon} {cname}", callback_data=cb))
+                if len(row_buf) == 2:
+                    kb_rows.append(row_buf)
+                    row_buf = []
+            if row_buf:
+                kb_rows.append(row_buf)
+
+            nav_row: List[InlineKeyboardButton] = []
+            if page > 0:
+                nav_row.append(InlineKeyboardButton(text="⬅️ Назад", callback_data=f"admin:list:{page - 1}"))
+            nav_row.append(InlineKeyboardButton(text=f"{page + 1}/{total_pages}", callback_data=f"admin:list:{page}"))
+            if page + 1 < total_pages:
+                nav_row.append(InlineKeyboardButton(text="Вперёд ➡️", callback_data=f"admin:list:{page + 1}"))
+            kb_rows.append(nav_row)
+            kb_rows.append([
+                InlineKeyboardButton(text="🔄 Обновить", callback_data=f"admin:list:{page}"),
+                InlineKeyboardButton(text="⬅️ Админ-панель", callback_data="menu:admin"),
+            ])
+
+            text = (
+                f"👥 Все ключи OpenVPN ({total})\n"
+                f"🟢 Онлайн: {len(online_set)} | Страница {page + 1} из {total_pages}\n\n"
+                f"Нажмите на клиента для просмотра подробной статистики:"
+            )
+            await self._edit_or_send(call, text, reply_markup=InlineKeyboardMarkup(inline_keyboard=kb_rows))
+
+        async def _render_admin_client_detail(call: CallbackQuery, cname: str, page: int) -> None:
+            pki = await asyncio.to_thread(get_pki_clients_fast)
+            if cname not in pki:
+                await call.answer("Клиент не найден", show_alert=True)
+                return
+
+            p_info = pki[cname]
+            meta = (await asyncio.to_thread(get_all_client_meta)).get(cname, {})
+            is_paused = bool(meta.get("is_paused", 0))
+            is_online = cname in speed_monitor.active_sessions and not is_paused and p_info["status"] == "valid"
+            sess = speed_monitor.active_sessions.get(cname, {})
+            spd = speed_monitor.current_speeds.get(cname, {})
+
+            with get_db() as conn:
+                t_row = conn.execute(
+                    "SELECT bytes_recv, bytes_sent FROM traffic WHERE client_name = ?", (cname,)
+                ).fetchone()
+            pend = speed_monitor.pending_deltas.get(cname, [0, 0])
+            up_b = (int(t_row["bytes_recv"] or 0) if t_row else 0) + pend[0]
+            down_b = (int(t_row["bytes_sent"] or 0) if t_row else 0) + pend[1]
+
+            def _fmt_dt(ts_val: int) -> str:
+                return datetime.fromtimestamp(ts_val).strftime("%d.%m.%Y %H:%M") if ts_val > 0 else "—"
+
+            status_str = (
+                "🚫 Отозван"
+                if p_info["status"] == "revoked"
+                else ("⏸️ На паузе" if is_paused else ("🟢 Онлайн" if is_online else "⚪ Офлайн"))
+            )
+            real_ip = sess.get("real_ip", "—") if is_online else (meta.get("last_real_ip") or "—")
+            virt_ip = sess.get("virt_ip", "—") if is_online else (meta.get("last_virt_ip") or "—")
+            spd_kbps = int(meta.get("speed_limit_kbps", 0) or 0)
+            spd_lim_str = f"{spd_kbps / 8192:.2f} МБ/с" if spd_kbps > 0 else "Без лимита"
+            exp_ts = int(meta.get("expires", 0) or 0)
+            exp_str = _fmt_dt(exp_ts) if exp_ts > 0 else "Бессрочно"
+            lim_b = int(meta.get("limit", 0) or 0)
+            lim_str = _format_bytes(lim_b) if lim_b > 0 else "Безлимит"
+
+            lines = [
+                f"👤 Клиент: {cname}",
+                f"📊 Статус: {status_str}",
+            ]
+            if meta.get("note"):
+                lines.append(f"💬 Заметка: {meta['note']}")
+            lines.extend([
+                f"🌐 Real IP: {real_ip} | TUN: {virt_ip}",
+                f"⚡ Скорость: ↓ {spd.get('down_fmt', '0 B/s') if is_online else '0 B/s'} | ↑ {spd.get('up_fmt', '0 B/s') if is_online else '0 B/s'}",
+                f"📈 Трафик: {_format_bytes(down_b + up_b)} (↓ {_format_bytes(down_b)} / ↑ {_format_bytes(up_b)})",
+                f"🚧 Лимит трафика: {lim_str} | Скорость: {spd_lim_str}",
+                f"📅 Подписка до: {exp_str}",
+                f"🔐 Сертификат: {p_info.get('created', '—')} → {p_info.get('expires', '—')}",
+                f"🕒 Вход: {_fmt_dt(int(meta.get('last_connected_at', 0) or 0))}",
+                f"🕒 Выход: {_fmt_dt(int(meta.get('last_disconnected_at', 0) or 0))}",
+            ])
+
+            top_doms = await asyncio.to_thread(domain_tracker.get_client_top_domains, cname, 5)
+            if top_doms:
+                lines.append("\n🌐 Топ-5 доменов:")
+                for item in top_doms:
+                    lines.append(f"• {item['domain']} (×{item['count']})")
+
+            kb_rows: List[List[InlineKeyboardButton]] = []
+            if p_info["status"] == "valid" and len(f"as:{page}:{cname}".encode("utf-8")) <= 64:
+                kb_rows.append([
+                    InlineKeyboardButton(text="🔑 Отправить ключ", callback_data=f"as:{page}:{cname}"),
+                    InlineKeyboardButton(
+                        text="▶️ Снять паузу" if is_paused else "⏸️ На паузу",
+                        callback_data=f"ap:{page}:{cname}",
+                    ),
+                ])
+            kb_rows.append([
+                InlineKeyboardButton(text="🔄 Обновить", callback_data=f"ac:{page}:{cname}" if len(f"ac:{page}:{cname}".encode("utf-8")) <= 64 else f"admin:list:{page}"),
+                InlineKeyboardButton(text="⬅️ К списку", callback_data=f"admin:list:{page}"),
+            ])
+            await self._edit_or_send(call, "\n".join(lines), reply_markup=InlineKeyboardMarkup(inline_keyboard=kb_rows))
+
+        @router.callback_query(F.data.startswith("admin:list:"))
+        async def cb_admin_list(call: CallbackQuery):
+            if call.from_user.id not in _parse_admin_ids():
+                await call.answer("Нет доступа", show_alert=True)
+                return
+            p_str = call.data.split(":")[2]
+            page = int(p_str) if p_str.isdigit() else 0
+            await _render_admin_clients_page(call, page)
+            await call.answer()
+
+        @router.callback_query(F.data.startswith("ac:"))
+        async def cb_admin_client(call: CallbackQuery):
+            if call.from_user.id not in _parse_admin_ids():
+                await call.answer("Нет доступа", show_alert=True)
+                return
+            _, p_str, cname = call.data.split(":", 2)
+            page = int(p_str) if p_str.isdigit() else 0
+            await _render_admin_client_detail(call, cname, page)
+            await call.answer()
+
+        @router.callback_query(F.data.startswith("aci:"))
+        async def cb_admin_client_by_idx(call: CallbackQuery):
+            if call.from_user.id not in _parse_admin_ids():
+                await call.answer("Нет доступа", show_alert=True)
+                return
+            _, p_str, idx_str = call.data.split(":", 2)
+            page = int(p_str) if p_str.isdigit() else 0
+            pki = await asyncio.to_thread(get_pki_clients_fast)
+            names = sorted(pki.keys(), key=lambda x: x.lower())
+            if not idx_str.isdigit() or int(idx_str) >= len(names):
+                await call.answer("Клиент не найден", show_alert=True)
+                return
+            await _render_admin_client_detail(call, names[int(idx_str)], page)
+            await call.answer()
+
+        @router.callback_query(F.data.startswith("as:"))
+        async def cb_admin_send_key(call: CallbackQuery):
+            if call.from_user.id not in _parse_admin_ids():
+                await call.answer("Нет доступа", show_alert=True)
+                return
+            _, _, cname = call.data.split(":", 2)
+            await call.answer("Отправляю ключ...")
+            await self._send_key_bundle(call.bot, call.message.chat.id, cname, header=f"🔑 Ключ клиента {cname}:")
+
+        @router.callback_query(F.data.startswith("ap:"))
+        async def cb_admin_toggle_pause(call: CallbackQuery):
+            if call.from_user.id not in _parse_admin_ids():
+                await call.answer("Нет доступа", show_alert=True)
+                return
+            _, p_str, cname = call.data.split(":", 2)
+            page = int(p_str) if p_str.isdigit() else 0
+            meta = (await asyncio.to_thread(get_all_client_meta)).get(cname, {})
+            new_paused = 0 if meta.get("is_paused", 0) == 1 else 1
+            await asyncio.to_thread(upsert_client_meta, cname, is_paused=new_paused)
+            ccd_path = CCD_DIR / cname
+            CCD_DIR.mkdir(parents=True, exist_ok=True)
+            if new_paused == 1:
+                ccd_path.write_text("disable\n", encoding="utf-8")
+                await speed_monitor.kick_client(cname)
+            else:
+                ccd_path.unlink(missing_ok=True)
+            await call.answer("⏸️ Поставлен на паузу" if new_paused else "▶️ Снят с паузы")
+            await _render_admin_client_detail(call, cname, page)
 
         @router.callback_query(F.data == "admin:create")
         async def cb_admin_create(call: CallbackQuery):
@@ -682,10 +936,13 @@ class BotManager:
                 await call.answer("Нет доступа", show_alert=True)
                 return
             self._awaiting_admin_create.add(call.from_user.id)
-            await call.message.answer(
-                "Введите имя нового клиента (латиница, цифры, _ или -), например: `ivan_phone`\n"
-                "Можно добавить срок в днях через пробел: `ivan_phone 30`",
-                reply_markup=self._back_kb(),
+            await self._edit_or_send(
+                call,
+                "Введите имя нового клиента (латиница, цифры, _ или -), например: ivan_phone\n"
+                "Можно добавить срок в днях через пробел: ivan_phone 30",
+                reply_markup=InlineKeyboardMarkup(
+                    inline_keyboard=[[InlineKeyboardButton(text="⬅️ Админ-панель", callback_data="menu:admin")]]
+                ),
             )
             await call.answer()
 
@@ -785,10 +1042,20 @@ class BotManager:
 
             await self._stop_unlocked()
 
+            proxy_url = get_setting("bot_proxy_url", "").strip()
+            api_url = get_setting("bot_api_url", "").strip().rstrip("/")
+            api_server = TelegramAPIServer.from_base(api_url) if api_url else PRODUCTION
+
             bot = None
             try:
-                bot = Bot(token=token)
-                me = await bot.get_me()
+                session = AiohttpSession(
+                    proxy=proxy_url or None,
+                    api=api_server,
+                    timeout=15,
+                )
+                session._connector_init["family"] = socket.AF_INET
+                bot = Bot(token=token, session=session)
+                me = await asyncio.wait_for(bot.get_me(), timeout=10.0)
                 dp = Dispatcher()
                 dp.include_router(self._build_router())
 
