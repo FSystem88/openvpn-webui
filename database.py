@@ -240,6 +240,9 @@ def init_db() -> None:
                 full_name TEXT DEFAULT '',
                 client_name TEXT DEFAULT '',
                 ref_used INTEGER DEFAULT 0,
+                referred_by INTEGER DEFAULT 0,
+                ref_bonus_paid INTEGER DEFAULT 0,
+                ref_invites_count INTEGER DEFAULT 0,
                 created_at INTEGER NOT NULL,
                 last_active INTEGER NOT NULL
             )
@@ -276,6 +279,9 @@ def init_db() -> None:
         _ensure_column(conn, "client_meta", "last_disconnected_at", "INTEGER DEFAULT 0")
         _ensure_column(conn, "client_meta", "last_real_ip", "TEXT DEFAULT ''")
         _ensure_column(conn, "client_meta", "last_virt_ip", "TEXT DEFAULT ''")
+        _ensure_column(conn, "bot_users", "referred_by", "INTEGER DEFAULT 0")
+        _ensure_column(conn, "bot_users", "ref_bonus_paid", "INTEGER DEFAULT 0")
+        _ensure_column(conn, "bot_users", "ref_invites_count", "INTEGER DEFAULT 0")
 
         default_settings = {
             "admin_login": os.getenv("ADMIN_LOGIN", "admin"),
@@ -334,6 +340,8 @@ def init_db() -> None:
             "bot_pay_yookassa_enabled": "0",
             "bot_yookassa_provider_token": "",
             "bot_tariffs_json": DEFAULT_BOT_TARIFFS_JSON,
+            "bot_daily_backup_enabled": "0",
+            "bot_daily_backup_last_date": "",
             "bot_text_welcome": DEFAULT_BOT_WELCOME,
             "bot_text_why_best": DEFAULT_BOT_WHY_BEST,
             "bot_text_instruction": DEFAULT_BOT_INSTRUCTION,

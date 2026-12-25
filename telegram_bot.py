@@ -1,12 +1,17 @@
 import asyncio
 import json
 import re
+import shutil
+import tarfile
+import tempfile
 import time
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from database import (
     CCD_DIR,
+    DB_PATH,
     DEFAULT_BOT_INSTRUCTION,
     DEFAULT_BOT_SUPPORT,
     DEFAULT_BOT_TARIFFS_JSON,
@@ -17,6 +22,7 @@ from database import (
     get_current_domain,
     get_db,
     get_setting,
+    set_setting,
     upsert_client_meta,
 )
 from network_manager import get_system_stats
@@ -93,6 +99,7 @@ def _upsert_bot_user(
     full_name: str = "",
     client_name: Optional[str] = None,
     ref_used: Optional[int] = None,
+    referred_by: Optional[int] = None,
 ) -> Dict[str, Any]:
     now = int(time.time())
     with get_db() as conn:
@@ -102,28 +109,95 @@ def _upsert_bot_user(
         if row:
             c_name = client_name if client_name is not None else row["client_name"]
             r_used = ref_used if ref_used is not None else row["ref_used"]
+            cur_ref_by = int(row["referred_by"] or 0) if "referred_by" in row.keys() else 0
+            ref_by_val = cur_ref_by
+            if referred_by and cur_ref_by == 0 and referred_by != tg_id:
+                ref_by_val = int(referred_by)
             conn.execute(
                 """
                 UPDATE bot_users
-                SET username = ?, full_name = ?, client_name = ?, ref_used = ?, last_active = ?
+                SET username = ?, full_name = ?, client_name = ?, ref_used = ?, referred_by = ?, last_active = ?
                 WHERE tg_id = ?
                 """,
-                (username or row["username"], full_name or row["full_name"], c_name, r_used, now, tg_id),
+                (username or row["username"], full_name or row["full_name"], c_name, r_used, ref_by_val, now, tg_id),
             )
         else:
             c_name = client_name or ""
             r_used = ref_used or 0
+            ref_by_val = int(referred_by) if (referred_by and referred_by != tg_id) else 0
             conn.execute(
                 """
-                INSERT INTO bot_users (tg_id, username, full_name, client_name, ref_used, created_at, last_active)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO bot_users (tg_id, username, full_name, client_name, ref_used, referred_by, created_at, last_active)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (tg_id, username, full_name, c_name, r_used, now, now),
+                (tg_id, username, full_name, c_name, r_used, ref_by_val, now, now),
             )
         updated = conn.execute(
             "SELECT * FROM bot_users WHERE tg_id = ?", (tg_id,)
         ).fetchone()
         return dict(updated)
+
+
+def _format_remaining_time(exp_ts: int) -> str:
+    if exp_ts <= 0:
+        return "♾️ Бессрочно"
+    diff = exp_ts - int(time.time())
+    if diff <= 0:
+        return "⛔ Истёк"
+    days = diff // 86400
+    hours = (diff % 86400) // 3600
+    if days >= 30:
+        months = days // 30
+        rem_days = days % 30
+        if rem_days > 0:
+            return f"{months} мес. {rem_days} дн."
+        return f"{months} мес."
+    if days > 0:
+        return f"{days} дн. {hours} ч."
+    return f"{max(1, hours)} ч."
+
+
+def _has_paid_subscription(tg_id: int) -> bool:
+    with get_db() as conn:
+        row = conn.execute(
+            "SELECT COUNT(*) as c FROM bot_payments WHERE tg_id = ?", (tg_id,)
+        ).fetchone()
+        return bool(row and row["c"] > 0)
+
+
+def _create_backup_archive_sync() -> Tuple[bytes, str]:
+    date_str = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+    filename = f"openvpn_backup_{date_str}.tar.gz"
+    tmp_path = Path(tempfile.gettempdir()) / filename
+    env_file = Path(__file__).resolve().parent / ".env"
+    with tempfile.TemporaryDirectory() as tmpdir:
+        base_dir = Path(tmpdir)
+        if Path("/etc/openvpn").exists():
+            shutil.copytree(
+                "/etc/openvpn",
+                base_dir / "openvpn",
+                ignore=shutil.ignore_patterns(
+                    "*.log", "*.socket", "*.pid", "status*"
+                ),
+            )
+        if Path("/etc/wireguard").exists():
+            shutil.copytree(
+                "/etc/wireguard", base_dir / "wireguard", dirs_exist_ok=True
+            )
+        if Path("/etc/dnsmasq.d").exists():
+            shutil.copytree(
+                "/etc/dnsmasq.d", base_dir / "dnsmasq.d", dirs_exist_ok=True
+            )
+        if DB_PATH.exists():
+            shutil.copy2(DB_PATH, base_dir / "panel.db")
+        if env_file.exists():
+            shutil.copy2(env_file, base_dir / ".env")
+
+        with tarfile.open(tmp_path, "w:gz") as tar:
+            tar.add(base_dir, arcname="backup_data")
+    content = tmp_path.read_bytes()
+    tmp_path.unlink(missing_ok=True)
+    return content, filename
 
 
 def _get_bot_user(tg_id: int) -> Optional[Dict[str, Any]]:
@@ -218,6 +292,7 @@ class BotManager:
         self._bot: Optional[Any] = None
         self._dp: Optional[Any] = None
         self._task: Optional[asyncio.Task] = None
+        self._backup_task: Optional[asyncio.Task] = None
         self._lock = asyncio.Lock()
         self._running = False
         self._bot_username = ""
@@ -258,6 +333,8 @@ class BotManager:
             rows.append([InlineKeyboardButton(text="🎁 Бесплатный ключ по коду", callback_data="menu:ref")])
 
         rows.append([InlineKeyboardButton(text="🔑 Мой ключ и статус", callback_data="menu:mykey")])
+        if _has_paid_subscription(tg_id):
+            rows.append([InlineKeyboardButton(text="🤝 Пригласить друга (+1 мес.)", callback_data="menu:invite")])
         rows.append([
             InlineKeyboardButton(text="🚀 Почему наш VPN?", callback_data="menu:why"),
             InlineKeyboardButton(text="🔐 Инструкция", callback_data="menu:instr"),
@@ -356,6 +433,18 @@ class BotManager:
             )
 
             arg = (command.args or "").strip()
+            if arg.startswith("ref_"):
+                ref_id_str = arg[4:]
+                if ref_id_str.isdigit():
+                    inviter_id = int(ref_id_str)
+                    if inviter_id != tg_user.id and _get_bot_user(inviter_id):
+                        _upsert_bot_user(
+                            tg_user.id,
+                            username=tg_user.username or "",
+                            full_name=tg_user.full_name or "",
+                            referred_by=inviter_id,
+                        )
+
             ref_on = get_setting("bot_ref_enabled", "1") == "1"
             ref_word = get_setting("bot_ref_keyword", "freevpn").strip()
 
@@ -472,14 +561,51 @@ class BotManager:
                 if t_row:
                     traffic_bytes = int(t_row["bytes_recv"] or 0) + int(t_row["bytes_sent"] or 0)
 
+            limit_bytes = int(meta.get("limit", 0) or 0)
+            rem_time_str = _format_remaining_time(exp_ts)
+            if limit_bytes > 0:
+                rem_bytes = max(0, limit_bytes - traffic_bytes)
+                traffic_line = (
+                    f"📈 Трафик: {_format_bytes(traffic_bytes)} / {_format_bytes(limit_bytes)}\n"
+                    f"📦 Осталось ГБ: {_format_bytes(rem_bytes)}"
+                )
+            else:
+                traffic_line = (
+                    f"📈 Трафик: {_format_bytes(traffic_bytes)}\n"
+                    f"📦 Осталось ГБ: ♾️ Безлимит"
+                )
+
             status_str = "⏸️ На паузе" if is_paused else ("🟢 Онлайн" if is_online else "⚪ Офлайн")
             header = (
                 f"📊 Статус: {status_str}\n"
                 f"📅 Действует до: {exp_str}\n"
-                f"📈 Трафик: {_format_bytes(traffic_bytes)}"
+                f"⏳ Осталось: {rem_time_str}\n"
+                f"{traffic_line}"
             )
             await call.answer()
             await self._send_key_bundle(call.bot, call.message.chat.id, cname, header=header)
+
+        @router.callback_query(F.data == "menu:invite")
+        async def cb_invite(call: CallbackQuery):
+            if not _has_paid_subscription(call.from_user.id):
+                await call.answer(
+                    "Реферальная ссылка доступна только после оплаты подписки",
+                    show_alert=True,
+                )
+                return
+            user = _get_bot_user(call.from_user.id) or {}
+            invites_cnt = int(user.get("ref_invites_count", 0) or 0)
+            bot_uname = self._bot_username or "bot"
+            ref_link = f"https://t.me/{bot_uname}?start=ref_{call.from_user.id}"
+            text = (
+                "🤝 Реферальная программа\n\n"
+                "Отправьте эту ссылку друзьям. За каждого приглашённого пользователя, "
+                "который оплатит подписку, вы автоматически получите +30 дней (1 месяц) бесплатно!\n\n"
+                f"🔗 Ваша ссылка:\n{ref_link}\n\n"
+                f"👥 Оплативших друзей: {invites_cnt} (получено: +{invites_cnt} мес.)"
+            )
+            await self._edit_or_send(call, text, reply_markup=self._back_kb())
+            await call.answer()
 
         @router.callback_query(F.data == "menu:buy")
         async def cb_buy(call: CallbackQuery):
@@ -680,6 +806,45 @@ class BotManager:
                 f"Пользователь: {tg_user.full_name} (@{tg_user.username or '—'}, ID {tg_user.id})\n"
                 f"Клиент: {cname} (+{days} дн.)",
             )
+
+            payer = _get_bot_user(tg_user.id) or {}
+            inviter_id = int(payer.get("referred_by", 0) or 0)
+            bonus_paid = int(payer.get("ref_bonus_paid", 0) or 0)
+            if inviter_id > 0 and inviter_id != tg_user.id and bonus_paid == 0:
+                inviter = _get_bot_user(inviter_id)
+                if inviter:
+                    inv_ok, inv_cname, _ = await asyncio.to_thread(
+                        _provision_or_extend_client_sync,
+                        inviter_id,
+                        inviter.get("username", ""),
+                        30,
+                        0.0,
+                        "REFBONUS",
+                    )
+                    if inv_ok:
+                        with get_db() as conn:
+                            conn.execute(
+                                "UPDATE bot_users SET ref_bonus_paid = 1 WHERE tg_id = ?",
+                                (tg_user.id,),
+                            )
+                            conn.execute(
+                                "UPDATE bot_users SET ref_invites_count = COALESCE(ref_invites_count, 0) + 1 WHERE tg_id = ?",
+                                (inviter_id,),
+                            )
+                        try:
+                            await message.bot.send_message(
+                                inviter_id,
+                                "🎉 Ваш реферал оплатил подписку!\n"
+                                f"Вам автоматически начислено +30 дней (1 месяц) бесплатно для ключа {inv_cname}.",
+                            )
+                        except Exception:
+                            pass
+                        await self._notify_admins(
+                            message.bot,
+                            f"🤝 Реферальный бонус начислен!\n"
+                            f"Пригласивший ID: {inviter_id} (ключ {inv_cname}, +30 дн.)\n"
+                            f"Оплатил реферал: @{tg_user.username or '—'} (ID {tg_user.id})",
+                        )
 
         @router.callback_query(F.data == "menu:admin")
         async def cb_admin(call: CallbackQuery):
@@ -1075,7 +1240,41 @@ class BotManager:
                     finally:
                         self._running = False
 
+                async def _daily_backup_loop():
+                    while self._running:
+                        try:
+                            if get_setting("bot_daily_backup_enabled", "0") == "1":
+                                now_dt = datetime.now()
+                                today_str = now_dt.strftime("%Y-%m-%d")
+                                if (
+                                    now_dt.hour == 0
+                                    and now_dt.minute == 0
+                                    and get_setting("bot_daily_backup_last_date", "") != today_str
+                                ):
+                                    content, filename = await asyncio.to_thread(
+                                        _create_backup_archive_sync
+                                    )
+                                    for admin_id in _parse_admin_ids():
+                                        try:
+                                            b_file = BufferedInputFile(content, filename=filename)
+                                            await bot.send_document(
+                                                chat_id=admin_id,
+                                                document=b_file,
+                                                caption=f"📦 Автоматическая резервная копия ({today_str} 00:00)",
+                                            )
+                                        except Exception:
+                                            pass
+                                    await asyncio.to_thread(
+                                        set_setting, "bot_daily_backup_last_date", today_str
+                                    )
+                        except asyncio.CancelledError:
+                            break
+                        except Exception:
+                            pass
+                        await asyncio.sleep(30)
+
                 self._task = asyncio.create_task(_runner())
+                self._backup_task = asyncio.create_task(_daily_backup_loop())
                 return True, f"Бот @{self._bot_username} запущен"
             except Exception as e:
                 self._last_error = str(e)
@@ -1097,6 +1296,12 @@ class BotManager:
                 await self._dp.stop_polling()
             except Exception:
                 pass
+        if self._backup_task and not self._backup_task.done():
+            self._backup_task.cancel()
+            try:
+                await self._backup_task
+            except Exception:
+                pass
         if self._task and not self._task.done():
             self._task.cancel()
             try:
@@ -1108,6 +1313,7 @@ class BotManager:
                 await self._bot.session.close()
             except Exception:
                 pass
+        self._backup_task = None
         self._task = None
         self._dp = None
         self._bot = None

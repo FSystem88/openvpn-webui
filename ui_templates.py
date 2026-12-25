@@ -1241,6 +1241,13 @@ MAIN_HTML = r"""
 					</div>
 					<label class="toggle-switch"><input type="checkbox" id="botEnabledToggle"><span class="toggle-slider"></span></label>
 				</div>
+				<div class="switch-row">
+					<div class="switch-info">
+						<strong>📦 Ежедневный бэкап в 00:00</strong>
+						<span>Автоматически отправлять архив резервной копии админу</span>
+					</div>
+					<label class="toggle-switch"><input type="checkbox" id="botDailyBackupToggle"><span class="toggle-slider"></span></label>
+				</div>
 				<div class="form-group">
 					<label class="form-label">Токен бота (от @BotFather)</label>
 					<input type="text" id="botTokenInput" class="search-input" placeholder="1234567890:AAH...">
@@ -1670,6 +1677,7 @@ const RU_TO_EN = {
 	"⚪ Остановлен": "⚪ Stopped", "🤖 Основные настройки бота (aiogram 3)": "🤖 Bot Core Settings (aiogram 3)",
 	"Управление запуском, токеном и правами администратора": "Control startup, token and admin permissions",
 	"Включить Telegram-бота": "Enable Telegram Bot", "Запускается автоматически вместе с панелью": "Starts automatically with the panel",
+	"📦 Ежедневный бэкап в 00:00": "📦 Daily Backup at 00:00", "Автоматически отправлять архив резервной копии админу": "Automatically send backup archive to admin",
 	"Токен бота (от @BotFather)": "Bot Token (from @BotFather)", "ID администраторов (через запятую)": "Admin IDs (comma-separated)",
 	"Публичный URL панели (для ссылок /d/token)": "Public Panel URL (for /d/token links)",
 	"HTTP-прокси для Telegram (опционально)": "HTTP Proxy for Telegram (optional)",
@@ -2757,6 +2765,7 @@ async function loadBotView() {
 	document.getElementById('botStatRub').textContent = `${st.rub_total || 0} ₽`;
 
 	document.getElementById('botEnabledToggle').checked = s.bot_enabled === '1';
+	document.getElementById('botDailyBackupToggle').checked = s.bot_daily_backup_enabled === '1';
 	document.getElementById('botTokenInput').value = s.bot_token || '';
 	document.getElementById('botAdminIdsInput').value = s.bot_admin_ids || '';
 	document.getElementById('botPublicUrlInput').value = s.bot_public_url || '';
@@ -2794,6 +2803,7 @@ async function saveBotSettings() {
 		headers: { 'Content-Type': 'application/json' },
 		body: JSON.stringify({
 			bot_enabled: document.getElementById('botEnabledToggle').checked ? '1' : '0',
+			bot_daily_backup_enabled: document.getElementById('botDailyBackupToggle').checked ? '1' : '0',
 			bot_token: document.getElementById('botTokenInput').value.trim(),
 			bot_admin_ids: document.getElementById('botAdminIdsInput').value.trim(),
 			bot_public_url: document.getElementById('botPublicUrlInput').value.trim(),
